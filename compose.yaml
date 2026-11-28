@@ -1,0 +1,135 @@
+name: markit
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-application: &application
+  build:
+    context: ./backend
+    args:
+      PIP_INDEX_URL: ${MARKIT_PIP_INDEX_URL:-https://pypi.org/simple}
+  image: markit-backend:${MARKIT_VERSION:-local}
+  environment:
+    DATABASE_URL: postgresql+psycopg://markit:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgresql:5432/${POSTGRES_DB:-markit}
+    APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env}
+    COOKIE_SECURE: ${COOKIE_SECURE:-true}
+    VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+    VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+    VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+  logging: *logging
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  postgresql:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: markit
+      POSTGRES_DB: ${POSTGRES_DB:-markit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U markit -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [database]
+    logging: *logging
+
+  migrate:
+    <<: *application
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    networks: [database]
+
+  backend:
+    <<: *application
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [database, web]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  notification-worker:
+    <<: *application
+    command: ["python", "-m", "markit.worker"]
+    restart: unless-stopped
+    init: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [database, outbound]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from pathlib import Path; from time import time; raise SystemExit(not (0 <= time()-Path('/tmp/markit-worker').stat().st_mtime < 120))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  frontend:
+    image: markit-frontend:${MARKIT_VERSION:-local}
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks: [web]
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+
+  backup:
+    build: ./ops/backup
+    image: markit-backup:${MARKIT_VERSION:-local}
+    restart: unless-stopped
+    init: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: postgresql
+      PGUSER: markit
+      PGDATABASE: ${POSTGRES_DB:-markit}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - backups:/backups
+    healthcheck:
+      test: ["CMD", "sh", "-ec", "test -f /tmp/last-backup && test \"$$(( $$(date +%s) - $$(stat -c %Y /tmp/last-backup) ))\" -lt \"$$(( BACKUP_INTERVAL_SECONDS + 600 ))\""]
+      interval: 60s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    networks: [database]
+    logging: *logging
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  database:
+    internal: true
+  web:
+    internal: true
+  outbound:
+
+volumes:
+  database:
+  backups:
