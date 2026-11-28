@@ -1,9 +1,11 @@
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 try:
     from fastapi.testclient import TestClient
@@ -61,6 +63,118 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/tasks", headers={"Origin": "https://wrong.example"}, json={"title": "A"}).status_code, 403)
         self.assertEqual(self.client.post("/api/auth/logout").status_code, 200)
         self.assertEqual(self.client.get("/api/state").status_code, 401)
+
+    def test_offline_sync_replays_after_reconnect_and_merges_disjoint_changes(self):
+        self.login()
+        snapshot = self.client.get("/api/state").json()
+        self.assertEqual(self.client.get("/api/state", params={"since": snapshot["revision"]}).status_code, 304)
+        key = str(uuid4())
+        operation = {"owner": snapshot["owner"], "id": str(uuid4()), "task_id": key, "action": "create", "data": {"title": "Офлайн"}}
+        first = self.client.post("/api/sync/tasks", json=operation)
+        self.assertEqual(first.status_code, 200, first.text)
+        original = first.json()["task"]
+        self.assertEqual(original["id"], key)
+        engine.dispose()
+        replay = self.client.post("/api/sync/tasks", json=operation)
+        self.assertEqual(replay.json(), {**first.json(), "current": first.json()["changes"]})
+        self.assertEqual(len(self.client.get("/api/state").json()["tasks"]), 1)
+
+        self.client.patch(f"/api/tasks/{key}", json={"priority": 2})
+        operation.update(id=str(uuid4()), action="patch", data={"title": "Новое название"}, base=original)
+        merged = self.client.post("/api/sync/tasks", json=operation)
+        self.assertEqual(merged.status_code, 200, merged.text)
+        self.assertEqual(merged.json()["task"]["priority"], 2)
+        self.assertEqual(merged.json()["task"]["title"], "Новое название")
+        operation.update(id=str(uuid4()), data={"title": "Конфликт"})
+        self.assertEqual(self.client.post("/api/sync/tasks", json=operation).status_code, 409)
+
+    def test_offline_sync_checks_identity_authorization_and_missing_destinations(self):
+        key = str(uuid4())
+        operation = {"owner": str(uuid4()), "id": str(uuid4()), "task_id": key, "action": "create", "data": {"title": "Черновик"}}
+        self.assertEqual(self.client.post("/api/sync/tasks", json=operation).status_code, 401)
+        self.login()
+        self.assertEqual(self.client.post("/api/sync/tasks", json=operation).status_code, 403)
+        operation["owner"] = self.client.get("/api/state").json()["owner"]
+        category = self.client.post("/api/categories", json={"name": "Работа"}).json()["id"]
+        group = self.client.post("/api/lists", json={"name": "Список", "category_id": category}).json()["id"]
+        self.client.delete(f"/api/lists/{group}")
+        operation["data"]["list_id"] = group
+        self.assertEqual(self.client.post("/api/sync/tasks", json=operation).status_code, 409)
+        operation.update(id=str(uuid4()), data={"title": "Черновик"})
+        original = self.client.post("/api/sync/tasks", json=operation).json()["task"]
+        self.client.delete(f"/api/tasks/{key}")
+        operation.update(id=str(uuid4()), action="patch", data={"title": "Изменено"}, base=original, force=True)
+        self.assertEqual(self.client.post("/api/sync/tasks", json=operation).status_code, 409)
+
+    def test_offline_sync_serializes_concurrent_receipts(self):
+        self.login()
+        snapshot = self.client.get("/api/state").json()
+        operation = {
+            "owner": snapshot["owner"], "id": str(uuid4()), "task_id": str(uuid4()),
+            "action": "create", "data": {"title": "Единственная"},
+        }
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: self.client.post("/api/sync/tasks", json=operation), range(2)))
+        for result in results:
+            self.assertEqual(result.status_code, 200, result.text)
+        first, replay = sorted((result.json() for result in results), key=lambda result: "current" in result)
+        self.assertEqual(replay, {**first, "current": first["changes"]})
+        self.assertEqual(len(self.client.get("/api/state").json()["tasks"]), 1)
+
+    def test_offline_sync_checks_descendants_and_records_local_completion_date(self):
+        self.login()
+        key = self.task(title="Родитель")
+        child = self.task(title="Потомок", parent_id=key)
+        snapshot = self.client.get("/api/state").json()
+        tasks = {item["id"]: item for item in snapshot["tasks"]}
+        operation = {"owner": snapshot["owner"], "id": str(uuid4()), "task_id": key, "action": "delete",
+                     "base": tasks[key], "related": {child: tasks[child]}}
+        self.client.patch(f"/api/tasks/{child}", json={"title": "Изменено на другом устройстве"})
+        self.assertEqual(self.client.post("/api/sync/tasks", json=operation).status_code, 409)
+        operation.update(id=str(uuid4()), action="complete", related={}, confirm=True, createdAt="2026-01-01T08:00:00+08:00")
+        result = self.client.post("/api/sync/tasks", json=operation)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["task"]["completed_at"], "2026-01-01T00:00:00+00:00")
+
+    def test_offline_sync_duplicate_and_purge_retries_preserve_causal_ids(self):
+        self.login()
+        key = self.task(title="Родитель")
+        child = self.task(title="Потомок", parent_id=key)
+        snapshot = self.client.get("/api/state").json()
+        tasks = {item["id"]: item for item in snapshot["tasks"]}
+        copy, child_copy = str(uuid4()), str(uuid4())
+        operation = {
+            "owner": snapshot["owner"], "id": str(uuid4()), "task_id": key, "action": "duplicate",
+            "data": {"ids": {key: copy, child: child_copy}}, "base": tasks[key], "related": {child: tasks[child]},
+        }
+        first = self.client.post("/api/sync/tasks", json=operation)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()["task"]["id"], copy)
+        self.assertEqual(first.json()["changes"][child_copy]["parent_id"], copy)
+        original_duplicate = dict(operation)
+        self.assertEqual(self.client.post("/api/sync/tasks", json=operation).json()["current"], first.json()["changes"])
+        self.client.post("/api/auth/logout")
+        operation.update(
+            id=str(uuid4()), task_id=copy, action="delete", data={},
+            base=first.json()["task"], related={child_copy: first.json()["changes"][child_copy]},
+        )
+        self.assertEqual(self.client.post("/api/sync/tasks", json=operation).status_code, 401)
+        self.login()
+        deleted = self.client.post("/api/sync/tasks", json=operation)
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        operation.update(
+            id=str(uuid4()), action="purge",
+            base=deleted.json()["task"], related={child_copy: deleted.json()["changes"][child_copy]},
+        )
+        purged = self.client.post("/api/sync/tasks", json=operation)
+        self.assertEqual(purged.status_code, 200, purged.text)
+        self.assertEqual(purged.json()["changes"], {copy: None, child_copy: None})
+        self.assertEqual(self.client.post("/api/sync/tasks", json=operation).json()["current"], purged.json()["changes"])
+        replay = self.client.post("/api/sync/tasks", json=original_duplicate).json()
+        self.assertEqual(replay["changes"], first.json()["changes"])
+        self.assertEqual(replay["current"], {copy: None, child_copy: None})
+        operation.update(id=str(uuid4()), action="create", data={"title": "Повтор идентификатора"})
+        self.assertEqual(self.client.post("/api/sync/tasks", json=operation).status_code, 409)
 
     def test_create_move_complete_and_restore_tree(self):
         self.login()

@@ -1,43 +1,40 @@
-const shellCache = 'mark-it-shell-v2'
-
-async function rememberShell(response) {
-  if (!response.ok || !response.headers.get('Content-Type')?.includes('text/html')) return
-  const cache = await caches.open(shellCache)
-  const html = await response.clone().text()
-  const assets = [...html.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g)].map(match => match[1])
-  if (!assets.length) return
-  const missing = (await Promise.all(assets.map(async path => [path, await cache.match(path)]))).filter(([, cached]) => !cached).map(([path]) => path)
-  if (missing.length) await cache.addAll(missing)
-  await cache.put('/', response)
-  for (const request of await cache.keys()) {
-    const path = new URL(request.url).pathname
-    if (path.startsWith('/assets/') && !assets.includes(path)) await cache.delete(request)
-  }
-}
+const shellPrefix = 'mark-it-shell-'
+const shellCache = shellPrefix + 'BUILD_REVISION'
+const shellFiles = /* BUILD_SHELL */ []
+const shellPaths = new Set(shellFiles)
+const shellUrl = path => new URL(path, self.location.origin).href
 
 self.addEventListener('install', event => event.waitUntil((async () => {
+  if (!shellPaths.has('/index.html')) throw new Error('App shell is missing from the build')
   const cache = await caches.open(shellCache)
-  const shell = await fetch('/', { cache: 'reload' })
-  if (!shell.ok) throw new Error('Cannot install app shell')
-  await cache.addAll(['/mark.svg', '/icon-192.png', '/notification.png'])
-  await rememberShell(shell)
+  await cache.addAll(shellFiles.map(path => new Request(shellUrl(path), { cache: 'reload' })))
 })()))
 
 self.addEventListener('activate', event => event.waitUntil((async () => {
-  for (const key of await caches.keys()) if (key.startsWith('mark-it-shell-') && key !== shellCache) await caches.delete(key)
+  // The new worker waits for existing controlled tabs to finish with the old release.
+  for (const key of await caches.keys()) if (key.startsWith(shellPrefix) && key !== shellCache) await caches.delete(key)
   await self.clients.claim()
 })()))
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url)
-  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/') || event.request.method !== 'GET') return
-  if (event.request.mode === 'navigate') {
-    const navigation = fetch(event.request)
-    event.waitUntil(navigation.then(response => rememberShell(response.clone())).catch(() => undefined))
-    event.respondWith(navigation.catch(async () => await caches.match('/') ?? Response.error()))
-  } else if (url.pathname.startsWith('/assets/') || ['/mark.svg', '/icon-192.png', '/notification.png'].includes(url.pathname)) {
-    event.respondWith(caches.match(event.request).then(async cached => cached ?? fetch(event.request)))
-  }
+  if (url.origin !== self.location.origin || url.pathname === '/api' || url.pathname.startsWith('/api/')
+    || url.pathname === '/healthz' || event.request.method !== 'GET') return
+  const path = shellPaths.has(url.pathname) ? url.pathname : event.request.mode === 'navigate' ? '/index.html' : null
+  if (!path) return
+  event.respondWith((async () => {
+    const cached = await (await caches.open(shellCache)).match(shellUrl(path))
+    return cached ?? fetch(event.request)
+  })())
+})
+
+self.addEventListener('sync', event => {
+  if (event.tag !== 'mark-it-outbox') return
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window' })
+    if (!windows.length) throw new Error('No running Mark it client')
+    for (const client of windows) client.postMessage({ type: 'mark-it-sync' })
+  })())
 })
 
 self.addEventListener('push', event => event.waitUntil((async () => {

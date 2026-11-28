@@ -5,7 +5,6 @@ import {
   Archive, ArrowDown, ArrowRight, ArrowUp, Bell, CalendarDays, CalendarRange, Check, ChevronDown, ChevronLeft, ChevronRight,
   CircleCheck, ClipboardList, FolderPlus, Inbox, ListTodo, Menu, Moon, Plus, Repeat2, Search, Settings, SlidersHorizontal, Sun, Trash2, X,
 } from 'lucide-vue-next'
-import { request } from './api'
 import { addDays, dateKey, formatDay, formatTaskTime, nextMonday, taskDateStatus } from './dates'
 import { folderIcon } from './icons'
 import { useWorkspace } from './store'
@@ -14,6 +13,7 @@ import IconPicker from './IconPicker.vue'
 import TaskEditor from './TaskEditor.vue'
 import TaskRow from './TaskRow.vue'
 import SettingsPane from './SettingsPane.vue'
+import SyncStatus from './SyncStatus.vue'
 
 const nav = [
   { key: 'today', label: 'Сегодня', icon: Sun }, { key: 'tomorrow', label: 'Завтра', icon: ArrowRight },
@@ -105,7 +105,7 @@ const children = computed(() => {
 })
 
 const listSection = computed(() => !['settings', 'notifications', 'archive', 'calendar'].includes(section.value))
-const canCreate = computed(() => listSection.value && !['trash', 'completed'].includes(section.value) && !workspace.offline)
+const canCreate = computed(() => listSection.value && !['trash', 'completed'].includes(section.value) && workspace.localReady)
 const searchFolders = computed(() => search.value.trim() ? [...categories.value, ...lists.value].filter(item => item.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())) : [])
 const matches = (task: Task) => {
   const term = search.value.trim().toLocaleLowerCase()
@@ -216,9 +216,8 @@ async function safely(operation: () => Promise<void>) {
 async function authenticate() {
   loginError.value = ''
   try {
-    await request('/auth/login', 'POST', login.value)
+    await workspace.signIn(login.value)
     login.value.password = ''
-    await workspace.refresh()
     if (workspace.status === 'locked') loginError.value = 'Не удалось создать сессию'
   } catch (error) { loginError.value = error instanceof Error ? error.message : 'Не удалось войти' }
 }
@@ -233,23 +232,24 @@ async function create(title = quick.value, parent?: Task, forcedDate?: string) {
   if (await safely(() => workspace.mutate('/tasks', 'POST', patch)) && !parent) quick.value = ''
 }
 const taskPath = (task: Task) => '/tasks/' + task.id
-async function update(task: Task, patch: TaskPatch, scope?: string, version = task.updated_at) {
+async function update(task: Task, patch: TaskPatch, scope?: string, base?: Task) {
   const path = taskPath(task) + (scope && scope !== 'current' ? '?scope=' + encodeURIComponent(scope) : '')
-  return safely(() => workspace.mutate(path, 'PATCH', patch, { 'If-Match': version }))
+  return safely(() => workspace.mutate(path, 'PATCH', patch, { 'If-Match': base?.updated_at ?? task.updated_at }, base))
 }
 const editorRevision = ref(0)
-async function saveTask(patch: TaskPatch, scope?: string, version?: string) {
+async function saveTask(patch: TaskPatch, scope?: string, base?: Task) {
   const original = selected.value
-  if (original && await update(original, patch, scope, version)) {
+  if (!Object.keys(patch).length) return
+  if (original && await update(original, patch, scope, base)) {
     editorRevision.value++
-    const moved = patch.category_id !== original.category_id || patch.list_id !== original.list_id || patch.parent_id !== original.parent_id
+    const moved = ['category_id', 'list_id', 'parent_id'].some(field => field in patch)
     alert('Задача сохранена', moved ? () => workspace.mutate(taskPath(original), 'PATCH', {
       category_id: original.category_id, list_id: original.list_id, parent_id: original.parent_id,
     }) : undefined)
   }
 }
 async function complete(task: Task) {
-  if (workspace.offline || workspace.busy) return
+  if (!workspace.localReady) return
   const complete = !(task.completed_at || task.skipped_at)
   const descendants = [...(children.value.get(task.id) ?? [])]
   const seen = new Set<string>()
@@ -286,7 +286,7 @@ async function postpone(task: Task, date: string | null) {
   if (await update(task, { planned_date: date })) alert('Дата задачи изменена', () => workspace.mutate(taskPath(task), 'PATCH', { planned_date: task.planned_date }))
 }
 function openMenu(task: Task, event: MouseEvent) {
-  if (workspace.offline) return
+  if (!workspace.localReady) return
   const anchor = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget.getBoundingClientRect() : null
   customDate.value = task.planned_date || today.value
   contextDate.value = false
@@ -364,6 +364,12 @@ async function touchDrop(event: PointerEvent) {
   dragged.value = undefined
   if (!source) return
   const hit = document.elementFromPoint(event.clientX, event.clientY)
+  const destination = hit?.closest<HTMLElement>('[data-task-destination]')?.dataset.taskDestination
+  if (destination) {
+    const folder = [...categories.value, ...lists.value].find(item => item.id === destination)
+    if (folder) await moveToFolder(source, folder)
+    return
+  }
   const row = hit?.closest<HTMLElement>('[data-task-id]')
   const date = hit?.closest<HTMLElement>('[data-plan-date]')?.dataset.planDate
   if (date && source.planned_date !== date) {
@@ -421,6 +427,13 @@ async function removeGroup() {
   }
 }
 async function dropFolder(target: Folder, event: DragEvent) {
+  event.preventDefault()
+  if (dragged.value) {
+    const task = dragged.value
+    dragged.value = undefined
+    await moveToFolder(task, target)
+    return
+  }
   const source = draggedFolder.value
   draggedFolder.value = undefined
   if (!source || source.id === target.id || source.category_id !== target.category_id) return
@@ -432,6 +445,14 @@ async function dropFolder(target: Folder, event: DragEvent) {
   const b = items[index]?.position
   const position = b === undefined ? (a ?? 0) + 1024 : a === undefined ? b - 1024 : (a + b) / 2
   await safely(() => workspace.mutate(folderPath(source), 'PATCH', { position }))
+}
+
+async function moveToFolder(task: Task, folder: Folder) {
+  const listId = folder.category_id ? folder.id : null
+  const categoryId = folder.category_id ?? folder.id
+  if (task.parent_id || task.list_id !== listId || task.category_id !== categoryId) {
+    await update(task, { parent_id: null, list_id: listId, category_id: categoryId })
+  }
 }
 
 watch(section, key => {
@@ -451,7 +472,8 @@ watch(() => workspace.state.settings.theme, theme => {
   }
 }, { immediate: true })
 function sync() { now.value = new Date(); if (!workspace.busy && !document.hidden && workspace.status !== 'locked') void workspace.refresh() }
-function network() { if (!workspace.busy) void workspace.refresh() }
+function network() { void workspace.refresh(true) }
+function workerMessage(event: MessageEvent) { if (event.data?.type === 'mark-it-sync') void workspace.refresh() }
 function keyboard(event: KeyboardEvent) {
   if (event.key === 'Escape') { if (menu.value) menu.value = undefined; else if (drawer.value) drawer.value = false; else if (selected.value) openTask(); return }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -463,6 +485,7 @@ function keyboard(event: KeyboardEvent) {
 onMounted(() => {
   void workspace.refresh()
   refreshTimer = window.setInterval(sync, 20000)
+  navigator.serviceWorker?.addEventListener('message', workerMessage)
   window.addEventListener('online', network)
   window.addEventListener('offline', network)
   window.addEventListener('resize', placeMenu)
@@ -473,6 +496,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   clearInterval(refreshTimer); clearTimeout(toastTimer)
+  navigator.serviceWorker?.removeEventListener('message', workerMessage)
   window.removeEventListener('online', network); window.removeEventListener('offline', network)
   window.removeEventListener('resize', placeMenu)
   window.visualViewport?.removeEventListener('resize', placeMenu)
@@ -519,7 +543,7 @@ onUnmounted(() => {
       <section class="folders">
         <header><h2>Категории</h2><button type="button" class="icon-button" title="Новая категория" aria-label="Новая категория" :disabled="workspace.offline" @click="editGroup('categories')"><Plus /></button></header>
         <div v-for="category in categories" :key="category.id">
-          <div class="folder-row" :draggable="!workspace.offline" @dragstart="draggedFolder = category; $event.dataTransfer?.setData('text/plain', category.id)" @dragover.prevent @drop.stop="dropFolder(category, $event)">
+          <div class="folder-row" :data-task-destination="category.id" :draggable="!workspace.offline" @dragstart="draggedFolder = category; $event.dataTransfer?.setData('text/plain', category.id)" @dragend="draggedFolder = undefined" @dragover.prevent @drop.stop="dropFolder(category, $event)">
             <button type="button" class="icon-button folder-toggle" :aria-expanded="!collapsed.has(category.id)" :aria-label="collapsed.has(category.id) ? 'Развернуть категорию' : 'Свернуть категорию'" @click="toggleFolder(category.id)">
               <ChevronRight v-if="collapsed.has(category.id)" /><ChevronDown v-else />
             </button>
@@ -528,8 +552,8 @@ onUnmounted(() => {
             </button>
           </div>
           <template v-if="!collapsed.has(category.id)">
-            <div v-for="list in lists.filter(item => item.category_id === category.id)" :key="list.id" class="folder-row subfolder" :draggable="!workspace.offline"
-              @dragstart="draggedFolder = list; $event.dataTransfer?.setData('text/plain', list.id)" @dragover.prevent @drop.stop="dropFolder(list, $event)">
+            <div v-for="list in lists.filter(item => item.category_id === category.id)" :key="list.id" class="folder-row subfolder" :data-task-destination="list.id" :draggable="!workspace.offline"
+              @dragstart="draggedFolder = list; $event.dataTransfer?.setData('text/plain', list.id)" @dragend="draggedFolder = undefined" @dragover.prevent @drop.stop="dropFolder(list, $event)">
               <button type="button" class="nav-item" :class="{ 'nav-active': section === 'list-' + list.id }" @click="navigate('list-' + list.id)">
                 <component :is="folderIcon(list.icon)" :style="{ color: list.color }" /><span>{{ list.name }}</span><span class="nav-count">{{ folderCount(list) }}</span>
               </button>
@@ -550,7 +574,14 @@ onUnmounted(() => {
         <button type="button" class="icon-button mobile-menu" aria-label="Открыть меню" title="Открыть меню" @click.stop="drawer = true"><Menu /></button>
         <button type="button" class="icon-button" title="Уведомления" aria-label="Уведомления" @click="navigate('notifications')"><Bell /><span v-if="unread" class="unread-dot"></span></button>
       </header>
-      <div v-if="workspace.offline" class="offline" role="status">Нет сети. Синхронизированные задачи доступны для просмотра.</div>
+      <SyncStatus />
+      <form v-if="workspace.authRequired" class="offline sync-login" @submit.prevent="authenticate">
+        <span>Войдите, чтобы возобновить синхронизацию.</span>
+        <input v-model="login.username" aria-label="Логин" placeholder="Логин" autocomplete="username" required>
+        <input v-model="login.password" aria-label="Пароль" placeholder="Пароль" autocomplete="current-password" type="password" required>
+        <button class="outline" type="submit">Войти</button>
+        <span v-if="loginError" class="late" role="alert">{{ loginError }}</span>
+      </form>
       <div class="content">
         <header class="page-header">
           <div>
@@ -580,7 +611,7 @@ onUnmounted(() => {
           <label class="inline-control"><input v-model="filters.reminders" type="checkbox"> С напоминаниями</label>
           <label class="inline-control"><input v-model="filters.children" type="checkbox"> С подзадачами</label>
           <label class="inline-control"><input v-model="filters.recurring" type="checkbox"> С повторением</label>
-          <button type="button" class="outline" :disabled="workspace.offline" @click="selecting = !selecting; checked.clear()">{{ selecting ? 'Снять выделение' : 'Выделить несколько' }}</button>
+          <button type="button" class="outline" :disabled="!workspace.localReady" @click="selecting = !selecting; checked.clear()">{{ selecting ? 'Снять выделение' : 'Выделить несколько' }}</button>
         </div>
         <div v-if="selecting" class="selection-bar">
           <span>Выбрано: {{ checked.size }}</span>
@@ -620,9 +651,9 @@ onUnmounted(() => {
             <div v-for="day in calendarDays" :key="day.key" class="calendar-cell" :data-plan-date="day.key" :class="{ 'calendar-today': day.key === today }" @dragover.prevent @drop.stop="dropDate(day.key)">
               <header>
                 <button type="button" class="date-button" :title="formatDay(day.key)" @click="calendarMode = 'day'; calendarDay = day.key">{{ Number(day.key.slice(-2)) }}</button>
-                <button v-if="!workspace.offline" class="icon-button calendar-add" type="button" title="Добавить задачу на дату" aria-label="Добавить задачу на дату" @click="createOnCalendar(day.key)"><Plus /></button>
+                <button v-if="workspace.localReady" class="icon-button calendar-add" type="button" title="Добавить задачу на дату" aria-label="Добавить задачу на дату" @click="createOnCalendar(day.key)"><Plus /></button>
               </header>
-              <button v-for="task in day.items" :key="task.id" type="button" class="calendar-task" :draggable="!workspace.offline" :title="task.title" @click="openTask(task.id)" @dragstart="drag($event, task)" @dragend="dragged = undefined">{{ task.planned_time ? formatTaskTime(task.planned_time, twelveHour) : '' }} {{ task.title }}</button>
+              <button v-for="task in day.items" :key="task.id" type="button" class="calendar-task" :draggable="workspace.localReady" :title="task.title" @click="openTask(task.id)" @dragstart="drag($event, task)" @dragend="dragged = undefined">{{ task.planned_time ? formatTaskTime(task.planned_time, twelveHour) : '' }} {{ task.title }}</button>
             </div>
           </div>
         </section>
@@ -642,7 +673,7 @@ onUnmounted(() => {
               <p v-if="!rows(block.items).length" class="block-empty">{{ block.key === 'today' ? 'На сегодня задач нет' : 'Нет задач' }}</p>
               <TaskRow v-for="{ task, depth } in rows(block.items)" :key="task.id" :task="task" :today="today" :depth="depth" :numeric-dates="numericDates" :twelve-hour="twelveHour" :section-date="'date' in block ? block.date : undefined"
                 :selected="selected?.id === task.id" :checked="checked.has(task.id)" :selecting="selecting"
-                :dragging="dragged?.id === task.id" :draggable="!workspace.offline && sort === 'position' && !task.deleted_at && !task.completed_at"
+                :dragging="dragged?.id === task.id" :draggable="workspace.localReady && sort === 'position' && !task.deleted_at && !task.completed_at"
                 :open="openTrees.has(task.id)" :folder="folderName(task)"
                 :progress="children.get(task.id)?.length ? children.get(task.id)!.filter(item => item.completed_at).length + '/' + children.get(task.id)!.length : undefined"
                 @open="openTask(task.id)" @complete="complete(task)" @toggle="toggleTree(task.id)" @select="markChecked(task.id)"
@@ -665,7 +696,7 @@ onUnmounted(() => {
     </main>
 
     <TaskEditor v-if="selected" :key="selected.id + ':' + editorRevision" :task="selected" :tasks="workspace.state.tasks" :categories="categories" :lists="lists" :today="today"
-      :read-only="workspace.offline" :busy="workspace.busy" :hide-completed-children="workspace.state.settings.show_completed_children === false" @close="openTask()" @save="saveTask"
+      :read-only="!workspace.localReady" :busy="false" :hide-completed-children="workspace.state.settings.show_completed_children === false" @close="openTask()" @save="saveTask"
       @complete="complete(selected)" @remove="taskAction(selected, 'delete')" @child="create($event, selected)" @open="openTask" />
     <nav v-if="!selected" class="mobile-nav" aria-label="Быстрая навигация">
       <button v-for="item in [nav[0], nav[1], nav[4], nav[6]]" :key="item.key" type="button" :class="{ 'mobile-active': section === item.key }" @click="navigate(item.key)"><component :is="item.icon" />{{ item.key === 'planning' ? 'Планирование' : item.label }}</button>

@@ -241,10 +241,10 @@ def spawn_occurrence(store, task, day, number):
     return store.put("tasks", place(result, store))
 
 
-def complete(store, task, settings, status="completed_at"):
+def complete(store, task, settings, status="completed_at", timestamp=None):
     if task.get("completed_at") or task.get("skipped_at"):
         return task
-    task = {**task, status: now(), "updated_at": now()}
+    task = {**task, status: timestamp or now(), "updated_at": now()}
     store.put("tasks", task)
     ensure_completion_successor(store, task, settings)
     return task

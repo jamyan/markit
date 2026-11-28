@@ -266,3 +266,13 @@ kbd { flex: none; font: inherit; font-size: 10px; border: 1px solid var(--line);
   .task-row .grip, .task-row .row-more { opacity: .58 }
   .task-row:hover .grip, .task-row:hover .row-more, .task-row:focus-within .row-more { opacity: 1 }
 }
+
+.sync-status { padding: 5px clamp(12px, 3vw, 27px); font-size: 13px; color: var(--muted); }
+.sync-status summary { cursor: pointer; }
+.sync-status summary svg { width: 16px; height: 16px; vertical-align: middle; margin-inline: 4px; }
+.sync-details { padding-block: 6px; }
+.sync-details p { margin: 6px 0; }
+.sync-issue { display: grid; gap: 5px; margin-top: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
+.sync-issue h3 { margin: 0; }
+.sync-issue select, .sync-login input { max-width: 100%; min-width: 0; }
+.sync-issue .toolbar { flex-wrap: wrap; }

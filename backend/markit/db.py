@@ -39,3 +39,15 @@ records = Table(
     Column("id", String(36), primary_key=True),
     Column("data", JSON, nullable=False),
 )
+sync_owners = Table(
+    "sync_owners", metadata,
+    Column("account_id", ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True),
+    Column("owner", String(36), nullable=False, unique=True),
+)
+sync_receipts = Table(
+    "sync_receipts", metadata,
+    Column("owner", ForeignKey("sync_owners.owner", ondelete="CASCADE"), primary_key=True),
+    Column("id", String(36), primary_key=True),
+    Column("fingerprint", String(64), nullable=False),
+    Column("result", JSON, nullable=False),
+)

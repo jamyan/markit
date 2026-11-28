@@ -1,8 +1,8 @@
 import os
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, FiniteFloat
 from sqlalchemy import select, update
@@ -13,6 +13,7 @@ from .domain import descendants
 from .extras import router as extras_router
 from .settings import validate_settings
 from .store import locked_store, now, uid
+from .sync import SyncOperation, account_owner, apply_sync, fingerprint, task_id_available
 from .tasks import TaskInput, complete, edit_series, ensure_completion_successor, generate_scheduled, make_task, move_schedule_controller, next_position, save_task
 
 ORIGIN = os.getenv("APP_ORIGIN", "http://localhost:5173").rstrip("/")
@@ -47,13 +48,16 @@ def health():
 
 
 @secured.get("/state")
-def state():
+def state(since: str | None = None):
     with locked_store() as (store, account):
         generate_scheduled(store, account["settings"])
-        return {
-            **{key: list(store.data[key].values()) for key in ("tasks", "lists", "categories", "notifications")},
+        snapshot = {
+            **{key: sorted(store.data[key].values(), key=lambda item: item["id"]) for key in ("tasks", "lists", "categories", "notifications")},
             "settings": account["settings"],
+            "owner": account_owner(store, account["id"]),
         }
+        revision = fingerprint(snapshot)
+        return Response(status_code=304) if since == revision else {**snapshot, "revision": revision}
 
 
 @secured.post("/tasks", status_code=201)
@@ -92,17 +96,21 @@ def update_task(key: str, body: TaskInput, request: Request, scope: Literal["cur
         expected = request.headers.get("If-Match")
         if expected is not None and expected.strip('"') != original["updated_at"]:
             raise HTTPException(409, "Задача уже изменена на другом устройстве")
-        completion = values.pop("completed_at", ...)
-        if "category_id" in values and "list_id" not in values and values["category_id"] != original["category_id"]:
-            values["list_id"] = None
-        task = edit_series(store, original, values, scope)
-        if completion is not ...:
-            if completion:
-                apply_completion(store, task, account["settings"], False)
-            else:
-                reopen(store, task)
-            task = store.data["tasks"][key]
-        return task
+        return patch_task(store, account["settings"], original, values, scope)
+
+
+def patch_task(store, settings, original, values, scope):
+    completion = values.pop("completed_at", ...)
+    if "category_id" in values and "list_id" not in values and values["category_id"] != original["category_id"]:
+        values["list_id"] = None
+    task = edit_series(store, original, values, scope)
+    if completion is not ...:
+        if completion:
+            apply_completion(store, task, settings, False)
+        else:
+            reopen(store, task)
+        task = store.data["tasks"][task["id"]]
+    return task
 
 
 def mark_deleted(store, kind, key, marker):
@@ -136,7 +144,7 @@ def require_root_delete(item):
         raise HTTPException(409, "Сначала восстановите или удалите объект, который помещён в корзину вместе с содержимым")
 
 
-def apply_completion(store, task, settings, confirm):
+def apply_completion(store, task, settings, confirm, timestamp=None):
     tasks = store.data["tasks"]
     pending = [
         key for key in descendants(tasks, task["id"])
@@ -144,7 +152,7 @@ def apply_completion(store, task, settings, confirm):
     ]
     if pending and not confirm:
         raise HTTPException(409, "У задачи остались открытые подзадачи")
-    return complete(store, task, settings)
+    return complete(store, task, settings, timestamp=timestamp)
 
 
 def reopen(store, task):
@@ -162,52 +170,68 @@ def reopen(store, task):
 @secured.post("/tasks/{key}/{action}")
 def task_action(key: str, action: Literal["restore", "complete", "reopen", "duplicate", "purge", "skip", "pause", "resume"], confirm: bool = False):
     with locked_store() as (store, account):
-        task = get_item(store, "tasks", key, action in {"restore", "purge"})
-        settings = account["settings"]
-        if action in {"restore", "purge"}:
-            require_root_delete(task)
-            if action == "restore":
-                parent = task.get("parent_id")
-                if parent:
-                    get_item(store, "tasks", parent)
-                for kind, field in (("lists", "list_id"), ("categories", "category_id")):
-                    if task.get(field):
-                        get_item(store, kind, task[field])
-                restore_items(store, key)
-                return store.data["tasks"][key]
-            doomed = [key, *descendants(store.data["tasks"], key)]
-            for child in reversed(doomed):
-                move_schedule_controller(store, store.data["tasks"][child], doomed)
-                store.remove("tasks", child)
-            return {"ok": True}
-        if action == "complete":
-            return apply_completion(store, task, settings, confirm)
-        if action == "skip":
-            if not task.get("recurrence"):
-                raise HTTPException(409, "У задачи нет повторения")
-            return complete(store, task, settings, "skipped_at")
-        if action == "reopen":
-            return reopen(store, task)
-        if action in {"pause", "resume"}:
-            if not task.get("series_id"):
-                raise HTTPException(409, "У задачи нет повторения")
-            for item in list(store.data["tasks"].values()):
-                if item.get("series_id") == task["series_id"]:
-                    applies = action == "resume" and item.get("paused_at") and not item.get("deleted_at") and not item.get("series_ended")
-                    updated = store.put("tasks", {**item, "paused_at": now() if action == "pause" else None})
-                    if applies:
-                        ensure_completion_successor(store, updated, settings)
+        return apply_task_action(store, account["settings"], key, action, confirm)
+
+
+def apply_task_action(store, settings, key, action, confirm, requested_ids=None, timestamp=None):
+    task = get_item(store, "tasks", key, action in {"restore", "purge"})
+    if action in {"restore", "purge"}:
+        require_root_delete(task)
+        if action == "restore":
+            parent = task.get("parent_id")
+            if parent:
+                get_item(store, "tasks", parent)
+            for kind, field in (("lists", "list_id"), ("categories", "category_id")):
+                if task.get(field):
+                    get_item(store, kind, task[field])
+            restore_items(store, key)
             return store.data["tasks"][key]
-        copies = {}
-        for original_id in [key, *descendants(store.data["tasks"], key)]:
-            original = store.data["tasks"][original_id]
-            if original["deleted_at"] or (original_id != key and original["parent_id"] not in copies):
-                continue
-            values = TaskInput.model_validate(original).model_dump(mode="json")
-            values.update(position=None, completed_at=None, parent_id=copies.get(original["parent_id"], original["parent_id"]))
-            duplicate = save_task(store, make_task(values, store))
-            copies[original_id] = duplicate["id"]
-        return store.data["tasks"][copies[key]]
+        doomed = [key, *descendants(store.data["tasks"], key)]
+        for child in reversed(doomed):
+            move_schedule_controller(store, store.data["tasks"][child], doomed)
+            store.remove("tasks", child)
+        return {"ok": True}
+    if action == "complete":
+        return apply_completion(store, task, settings, confirm, timestamp)
+    if action == "skip":
+        if not task.get("recurrence"):
+            raise HTTPException(409, "У задачи нет повторения")
+        return complete(store, task, settings, "skipped_at", timestamp)
+    if action == "reopen":
+        return reopen(store, task)
+    if action in {"pause", "resume"}:
+        if not task.get("series_id"):
+            raise HTTPException(409, "У задачи нет повторения")
+        for item in list(store.data["tasks"].values()):
+            if item.get("series_id") == task["series_id"]:
+                applies = action == "resume" and item.get("paused_at") and not item.get("deleted_at") and not item.get("series_ended")
+                updated = store.put("tasks", {**item, "paused_at": now() if action == "pause" else None})
+                if applies:
+                    ensure_completion_successor(store, updated, settings)
+        return store.data["tasks"][key]
+    requested_ids = requested_ids or {}
+    copies = {}
+    for original_id in [key, *descendants(store.data["tasks"], key)]:
+        original = store.data["tasks"][original_id]
+        if original["deleted_at"] or (original_id != key and original["parent_id"] not in copies):
+            continue
+        values = TaskInput.model_validate(original).model_dump(mode="json")
+        values.update(position=None, completed_at=None, parent_id=copies.get(original["parent_id"], original["parent_id"]))
+        copy = make_task(values, store)
+        if original_id in requested_ids:
+            copy["id"] = requested_ids[original_id]
+            task_id_available(store, copy["id"])
+        duplicate = save_task(store, copy)
+        copies[original_id] = duplicate["id"]
+    return store.data["tasks"][copies[key]]
+
+
+@secured.post("/sync/tasks")
+def sync_task(body: SyncOperation, account: Annotated[dict, Depends(authenticated)]):
+    with locked_store() as (store, locked_account):
+        if locked_account is None or locked_account["id"] != account["id"]:
+            raise HTTPException(403, "Учётная запись изменилась")
+        return apply_sync(store, locked_account, body, patch_task, delete_task_tree, apply_task_action)
 
 
 class GroupInput(BaseModel):

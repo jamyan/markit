@@ -36,7 +36,7 @@ def authenticated(request: Request):
     with Session() as db:
         account = db.execute(
             select(accounts).join(sessions, sessions.c.account_id == accounts.c.id)
-            .where(sessions.c.token == token(request), sessions.c.expires > datetime.now(UTC))
+            .where(accounts.c.id == 1, sessions.c.token == token(request), sessions.c.expires > datetime.now(UTC))
         ).mappings().one_or_none()
         if account is None:
             raise HTTPException(401, "Войдите в Mark it")
@@ -62,7 +62,9 @@ def login_attempt():
 def login(body: Credentials, response: Response):
     login_attempt()
     with Session.begin() as db:
-        account = db.execute(select(accounts).where(accounts.c.username == body.username).with_for_update()).mappings().first()
+        account = db.execute(select(accounts).where(
+            accounts.c.id == 1, accounts.c.username == body.username,
+        ).with_for_update()).mappings().first()
         if not verify_password(body.password, DUMMY_HASH if account is None else account["password"]) or account is None:
             raise HTTPException(401, "Неверный логин или пароль")
         value = secrets.token_urlsafe(32)

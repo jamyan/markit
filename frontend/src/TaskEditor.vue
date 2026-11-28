@@ -6,9 +6,11 @@ import { addDays, nextMonday } from './dates'
 import type { Folder, Task, TaskPatch } from './types'
 
 const props = defineProps<{ task: Task; tasks: Task[]; categories: Folder[]; lists: Folder[]; today: string; readOnly: boolean; busy: boolean; hideCompletedChildren?: boolean }>()
-const emit = defineEmits<{ close: []; save: [patch: TaskPatch, scope: string | undefined, version: string]; complete: []; remove: []; child: [title: string]; open: [id: string] }>()
+const emit = defineEmits<{ close: []; save: [patch: TaskPatch, scope: string | undefined, base: Task]; complete: []; remove: []; child: [title: string]; open: [id: string] }>()
 const draft = ref<Task>(structuredClone(JSON.parse(JSON.stringify(props.task))))
 const location = ref('')
+let editorBase: Task
+let initialPatch: TaskPatch
 const seriesScope = ref('current')
 const childTitle = ref('')
 const preview = ref(false)
@@ -36,7 +38,8 @@ const quickDates = computed(() => [
 ])
 
 watch(() => props.task.id, () => {
-  const task = structuredClone(JSON.parse(JSON.stringify(props.task))) as Task
+  editorBase = structuredClone(JSON.parse(JSON.stringify(props.task))) as Task
+  const task = structuredClone(editorBase)
   task.recurrence = { frequency: '', interval: 1, mode: 'schedule', ...task.recurrence }
   task.reminders = (task.reminders ?? []).map(item => ({ ...item, at: item.at?.slice(0, 16) }))
   task.deadline = task.deadline?.slice(0, 10) ?? null
@@ -47,6 +50,7 @@ watch(() => props.task.id, () => {
   seriesScope.value = 'current'
   customDates.value = task.recurrence.dates?.join(', ') ?? ''
   preview.value = Boolean(task.deleted_at || props.readOnly)
+  initialPatch = structuredClone(JSON.parse(JSON.stringify(buildPatch())))
 }, { immediate: true })
 
 function toggleWeekday(day: number) {
@@ -56,9 +60,8 @@ function toggleWeekday(day: number) {
   rule.weekdays = days.includes(day) ? days.filter(item => item !== day)
     : rule.frequency === 'monthly' ? [day] : [...days, day]
 }
-function save() {
+function buildPatch(): TaskPatch {
   const task = draft.value
-  if (!task.title.trim()) return
   const [kind, id] = location.value.split(':')
   const input = task.recurrence
   const rule = input?.frequency ? {
@@ -72,13 +75,20 @@ function save() {
     ...(input.frequency === 'monthly' && !input.ordinal && input.month_day ? { month_day: input.month_day } : {}),
     ...(input.frequency === 'custom' ? { dates: customDates.value.split(/[\s,;]+/).filter(Boolean) } : {}),
   } : null
-  emit('save', {
+  return {
     title: task.title.trim(), description: task.description, planned_date: task.planned_date || null,
     planned_time: task.planned_time || null, deadline: task.deadline || null, priority: task.priority,
     parent_id: task.parent_id || null,
     category_id: kind === 'c' ? id : kind === 'l' ? props.lists.find(item => item.id === id)?.category_id ?? null : null,
     list_id: kind === 'l' ? id : null, recurrence: rule, reminders: task.reminders,
-  }, props.task.series_id ? seriesScope.value : undefined, task.updated_at)
+  }
+}
+function save() {
+  if (!draft.value.title.trim()) return
+  const patch = buildPatch()
+  const changes = Object.fromEntries(Object.entries(patch).filter(([key, value]) =>
+    JSON.stringify(value) !== JSON.stringify(initialPatch[key as keyof TaskPatch]))) as TaskPatch
+  emit('save', changes, props.task.series_id ? seriesScope.value : undefined, editorBase)
 }
 function addChild() {
   if (!childTitle.value.trim()) return
