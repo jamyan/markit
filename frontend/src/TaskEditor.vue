@@ -6,7 +6,7 @@ import { addDays, nextMonday } from './dates'
 import type { Folder, Task, TaskPatch } from './types'
 
 const props = defineProps<{ task: Task; tasks: Task[]; categories: Folder[]; lists: Folder[]; today: string; readOnly: boolean; busy: boolean; hideCompletedChildren?: boolean }>()
-const emit = defineEmits<{ close: []; save: [patch: TaskPatch, scope: string | undefined, base: Task]; complete: []; remove: []; child: [title: string]; open: [id: string] }>()
+const emit = defineEmits<{ close: []; save: [patch: TaskPatch, scope: string | undefined, base: Task]; remove: []; child: [title: string]; open: [id: string] }>()
 const draft = ref<Task>(structuredClone(JSON.parse(JSON.stringify(props.task))))
 const location = ref('')
 let editorBase: Task
@@ -102,12 +102,12 @@ function addChild() {
     <header class="editor-header">
       <span>Задача</span>
       <div class="toolbar">
-        <button v-if="!locked" type="button" class="icon-button" :title="task.completed_at || task.skipped_at ? 'Вернуть в работу' : 'Выполнить'" :aria-label="task.completed_at || task.skipped_at ? 'Вернуть в работу' : 'Выполнить'" @click="emit('complete')"><Check /></button>
+        <button v-if="!locked" type="submit" form="task-editor-form" class="icon-button" title="Сохранить задачу" aria-label="Сохранить задачу" :disabled="busy || !draft.title.trim()"><Check /></button>
         <button v-if="!locked" type="button" class="icon-button" title="Удалить" aria-label="Удалить задачу" @click="emit('remove')"><Trash2 /></button>
         <button type="button" class="icon-button" title="Закрыть" aria-label="Закрыть задачу" @click="emit('close')"><X /></button>
       </div>
     </header>
-    <form class="editor-body" @submit.prevent="save">
+    <form id="task-editor-form" class="editor-body" @submit.prevent="save">
       <fieldset :disabled="locked || busy">
         <label>Название<input v-model="draft.title" class="title-input" maxlength="500" required></label>
         <div class="label-row"><span>Описание Markdown</span><button v-if="!locked" class="text-button" type="button" :aria-pressed="preview" @click="preview = !preview"><Eye /> {{ preview ? 'Редактировать' : 'Предпросмотр' }}</button></div>

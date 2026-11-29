@@ -20,6 +20,7 @@ import {
   WashingMachine, Wifi, Wrench,
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
+import NarcoticsAnonymousIcon from './NarcoticsAnonymousIcon.vue'
 
 const groups = {
   'Работа и проекты': 'BriefcaseBusiness:работа,Building2:офис,Presentation:презентация,ChartNoAxesCombined:отчёт,ClipboardList:план,FolderKanban:проект,Handshake:договор,Factory:производство,UsersRound:команда',
@@ -33,7 +34,7 @@ const groups = {
   'Общение и мероприятия': 'MessageCircle:общение,MessagesSquare:переписка,Mail:почта,Users:сообщество,Heart:благотворительность,CalendarDays:мероприятия,PartyPopper:праздник,Flame:духовность,Sparkles:вдохновение',
   'Документы и ремонт': 'FileText:документ,Paperclip:вложение,Folder:папка,Archive:архив,ClipboardCheck:чеклист,Hammer:строительство,Drill:сверление,Wrench:ремонт,PaintRoller:покраска,HardHat:каска',
   'Природа и отдых': 'TreePine:природа,Leaf:растение,Flower2:цветок,Mountain:горы,PawPrint:животные,Dog:собака,Cat:кошка,Bird:птица,Gamepad2:игры,Sun:отдых,Coffee:кофе,Ticket:билет',
-  'Время и символы': 'Clock:время,Calendar:календарь,AlarmClock:будильник,Flag:флаг,Star:звезда,Bookmark:закладка,Tag:метка,Circle:круг,Square:квадрат,Pin:булавка,Check:галочка,Target:цель',
+  'Время и символы': 'Clock:время,Calendar:календарь,AlarmClock:будильник,Flag:флаг,Star:звезда,Bookmark:закладка,Tag:метка,Circle:круг,Square:квадрат,Pin:булавка,Check:галочка,Target:цель,NarcoticsAnonymous:Анонимные Наркоманы',
 }
 
 const components: Record<string, Component> = {
@@ -55,7 +56,7 @@ const components: Record<string, Component> = {
   Sofa, Sparkles, Square, Star, Stethoscope, Sun, Tag,
   Target, Tent, Terminal, Ticket, Timer, TrainFront, TreePine,
   TrendingUp, Trophy, Users, UsersRound, Utensils, Wallet, Warehouse,
-  WashingMachine, Wifi, Wrench,
+  WashingMachine, Wifi, Wrench, NarcoticsAnonymous: NarcoticsAnonymousIcon,
 }
 export const iconGroups = Object.entries(groups).map(([name, icons]) => ({
   name,

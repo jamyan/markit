@@ -697,7 +697,7 @@ onUnmounted(() => {
 
     <TaskEditor v-if="selected" :key="selected.id + ':' + editorRevision" :task="selected" :tasks="workspace.state.tasks" :categories="categories" :lists="lists" :today="today"
       :read-only="!workspace.localReady" :busy="false" :hide-completed-children="workspace.state.settings.show_completed_children === false" @close="openTask()" @save="saveTask"
-      @complete="complete(selected)" @remove="taskAction(selected, 'delete')" @child="create($event, selected)" @open="openTask" />
+      @remove="taskAction(selected, 'delete')" @child="create($event, selected)" @open="openTask" />
     <nav v-if="!selected" class="mobile-nav" aria-label="Быстрая навигация">
       <button v-for="item in [nav[0], nav[1], nav[4], nav[6]]" :key="item.key" type="button" :class="{ 'mobile-active': section === item.key }" @click="navigate(item.key)"><component :is="item.icon" />{{ item.key === 'planning' ? 'Планирование' : item.label }}</button>
     </nav>
@@ -708,7 +708,6 @@ onUnmounted(() => {
         <button class="late" type="button" @click="taskAction(menu.task, 'purge')">Удалить навсегда</button>
       </template>
       <template v-else>
-        <button class="late" type="button" @click="taskAction(menu.task, 'delete')"><Trash2 /> В корзину</button>
         <button type="button" @click="taskAction(menu.task, 'duplicate')">Дублировать</button>
         <template v-if="!menu.task.completed_at && !menu.task.skipped_at">
           <hr>
@@ -731,6 +730,8 @@ onUnmounted(() => {
           <button v-if="menu.task.series_id && !menu.task.paused_at" type="button" @click="taskAction(menu.task, 'pause')">Приостановить серию</button>
           <button v-if="menu.task.series_id && menu.task.paused_at" type="button" @click="taskAction(menu.task, 'resume')">Возобновить серию</button>
         </template>
+        <hr>
+        <button class="late" type="button" @click="taskAction(menu.task, 'delete')"><Trash2 /> В корзину</button>
       </template>
     </section>
     <div v-if="groupEditor" class="modal-shield" @click.self="groupEditor = undefined">
