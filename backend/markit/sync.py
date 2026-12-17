@@ -10,7 +10,7 @@ from sqlalchemy import insert, select
 
 from .db import sync_owners, sync_receipts
 from .domain import descendants
-from .store import uid
+from .store import strip_legacy_fields, uid
 from .tasks import TASK_FIELDS, TaskInput, make_task, save_task
 
 LOCATION = {"category_id", "list_id", "parent_id"}
@@ -84,7 +84,7 @@ def comparison_value(item, field):
     value = item.get(field)
     if field in STATUS | {"deleted_at", "paused_at"}:
         return bool(value)
-    if field in {"planned_time", "reminders", "recurrence"}:
+    if field in {"planned_time", "recurrence"}:
         # Legacy and projected records can omit defaults or seconds.
         try:
             return getattr(TaskInput.model_validate({field: value}), field)
@@ -212,6 +212,9 @@ def apply_sync(store, account, operation, patch_task, delete_task_tree, task_act
         if receipt["fingerprint"] != signature:
             conflict("Идентификатор операции уже связан с другим изменением")
         result = receipt["result"]
+        for task in (result["task"], *result["changes"].values()):
+            if task:
+                strip_legacy_fields(task)
         current = {key: store.data["tasks"].get(key) for key in result["changes"]}
         return {**result, "current": current}
     result = run_operation(store, account["settings"], operation, patch_task, delete_task_tree, task_action)

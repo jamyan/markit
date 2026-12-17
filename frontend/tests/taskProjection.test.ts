@@ -8,13 +8,13 @@ const stamp = '2026-11-28T08:00:00.000Z'
 const task = (id: string, data: Partial<Task> = {}): Task => ({
   id, title: id, description: '', category_id: null, list_id: null, parent_id: null, planned_date: null,
   planned_time: null, deadline: null, priority: 0, position: 0, created_at: stamp, updated_at: stamp,
-  completed_at: null, deleted_at: null, recurrence: null, reminders: [], ...data,
+  completed_at: null, deleted_at: null, recurrence: null, ...data,
 })
 const folder = (id: string, category_id?: string): Folder => ({
   id, category_id, name: id, color: '', icon: '', position: 0, archived_at: null, deleted_at: null,
 })
 const workspace = (tasks: Task[] = []): State => ({
-  tasks, categories: [folder('a'), folder('b')], lists: [folder('x', 'a'), folder('y', 'b')], notifications: [], settings: {},
+  tasks, categories: [folder('a'), folder('b')], lists: [folder('x', 'a'), folder('y', 'b')], settings: {},
 })
 function apply(state: State, action: TaskOperation['action'], task_id: string, data?: TaskOperation['data'], options?: Partial<TaskOperation>) {
   return applyTaskOperation(state, {
@@ -85,11 +85,9 @@ test('editor patch omits unchanged fields formatted for date and recurrence cont
   const original = task('one', {
     planned_time: '12:30:00',
     recurrence: { frequency: 'weekly', interval: 1, mode: 'completion', weekdays: [1, 3] },
-    reminders: [{ kind: 'absolute', at: '2026-11-28T18:00:00+08:00', daily: false, minutes_before: 0 }],
   })
   assert.deepEqual(changedTaskFields(original, {
     title: 'one', planned_time: '12:30', description: 'Изменение',
     recurrence: { weekdays: [3, 1], mode: 'completion', frequency: 'weekly' },
-    reminders: [{ kind: 'absolute', at: '2026-11-28T18:00' }],
   }), { description: 'Изменение' })
 })

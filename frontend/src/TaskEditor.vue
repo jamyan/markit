@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Bell, CalendarDays, Check, CirclePlus, Eye, Flag, Repeat2, Trash2, X } from 'lucide-vue-next'
+import { CalendarDays, Check, CirclePlus, Eye, Flag, Repeat2, Trash2, X } from 'lucide-vue-next'
 import MarkdownIt from 'markdown-it'
 import { addDays, nextMonday } from './dates'
 import type { Folder, Task, TaskPatch } from './types'
@@ -41,7 +41,6 @@ watch(() => props.task.id, () => {
   editorBase = structuredClone(JSON.parse(JSON.stringify(props.task))) as Task
   const task = structuredClone(editorBase)
   task.recurrence = { frequency: '', interval: 1, mode: 'schedule', ...task.recurrence }
-  task.reminders = (task.reminders ?? []).map(item => ({ ...item, at: item.at?.slice(0, 16) }))
   task.deadline = task.deadline?.slice(0, 10) ?? null
   task.planned_time = task.planned_time?.slice(0, 5) ?? null
   draft.value = task
@@ -80,7 +79,7 @@ function buildPatch(): TaskPatch {
     planned_time: task.planned_time || null, deadline: task.deadline || null, priority: task.priority,
     parent_id: task.parent_id || null,
     category_id: kind === 'c' ? id : kind === 'l' ? props.lists.find(item => item.id === id)?.category_id ?? null : null,
-    list_id: kind === 'l' ? id : null, recurrence: rule, reminders: task.reminders,
+    list_id: kind === 'l' ? id : null, recurrence: rule,
   }
 }
 function save() {
@@ -164,17 +163,6 @@ function addChild() {
             </div>
             <label v-if="task.series_id">Изменить<select v-model="seriesScope"><option value="current">Только этот экземпляр</option><option value="future">Этот и следующие</option><option value="all">Всю серию</option></select></label>
           </template>
-        </details>
-        <details v-if="draft.reminders" :open="Boolean(draft.reminders.length)">
-          <summary><Bell /> Напоминания <span v-if="draft.reminders.length" class="count">{{ draft.reminders.length }}</span></summary>
-          <div v-for="(item, index) in draft.reminders" :key="index" class="reminder-form">
-            <label>Когда<select v-model="item.kind"><option value="planned">До даты задачи</option><option value="deadline">До дедлайна</option><option value="absolute">В указанное время</option><option value="overdue">Каждый день просрочки</option></select></label>
-            <label v-if="item.kind === 'absolute'">Дата и время<input v-model="item.at" type="datetime-local" required></label>
-            <label v-if="item.kind === 'planned' || item.kind === 'deadline'">Минут до события<input v-model.number="item.minutes_before" type="number" min="0" required></label>
-            <label v-if="item.kind !== 'overdue'" class="inline-control"><input v-model="item.daily" type="checkbox"> Каждый день</label>
-            <button type="button" class="text-button late" @click="draft.reminders.splice(index, 1)">Удалить напоминание</button>
-          </div>
-          <button type="button" class="text-button" @click="draft.reminders.push({ kind: 'planned', minutes_before: 0 })"><CirclePlus /> Добавить напоминание</button>
         </details>
       </fieldset>
       <button v-if="!locked" type="submit" class="primary full" :disabled="busy || !draft.title.trim()">Сохранить</button>

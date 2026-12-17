@@ -7,7 +7,7 @@ import { applyTaskOperation, createDuplicateIds, newTaskId } from './taskProject
 import type { TaskAction, TaskOperation } from './taskProjection'
 import type { State, Task, TaskPatch } from './types'
 
-const emptyState = (): State => ({ tasks: [], categories: [], lists: [], notifications: [], settings: {} })
+const emptyState = (): State => ({ tasks: [], categories: [], lists: [], settings: {} })
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Не удалось синхронизировать изменения'
@@ -436,7 +436,7 @@ export const useWorkspace = defineStore('workspace', () => {
         if (choice === 'copy' && !savedTask) throw new Error('Локальная версия задачи недоступна')
         const taskCopy = savedTask && {
           title: savedTask.title, description: savedTask.description, planned_date: savedTask.planned_date, planned_time: savedTask.planned_time,
-          deadline: savedTask.deadline, priority: savedTask.priority, recurrence: savedTask.recurrence, reminders: savedTask.reminders ?? [],
+          deadline: savedTask.deadline, priority: savedTask.priority, recurrence: savedTask.recurrence,
           category_id: savedTask.category_id, list_id: savedTask.list_id, parent_id: null,
         }
         const replacement: PendingOperation = {

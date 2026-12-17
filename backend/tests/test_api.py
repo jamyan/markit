@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -27,8 +27,6 @@ os.environ["COOKIE_SECURE"] = "false"
 from markit.db import Session, accounts, engine, metadata  # noqa: E402
 from markit.main import app  # noqa: E402
 from markit.security import hash_password  # noqa: E402
-from markit.store import locked_store  # noqa: E402
-from markit.worker import schedule  # noqa: E402
 
 
 def tearDownModule():
@@ -70,9 +68,11 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/state", params={"since": snapshot["revision"]}).status_code, 304)
         key = str(uuid4())
         operation = {"owner": snapshot["owner"], "id": str(uuid4()), "task_id": key, "action": "create", "data": {"title": "Офлайн"}}
+        operation["data"]["reminders"] = [{"kind": "planned"}]
         first = self.client.post("/api/sync/tasks", json=operation)
         self.assertEqual(first.status_code, 200, first.text)
         original = first.json()["task"]
+        self.assertNotIn("reminders", original)
         self.assertEqual(original["id"], key)
         engine.dispose()
         replay = self.client.post("/api/sync/tasks", json=operation)
@@ -243,10 +243,9 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.post(f"/api/tasks/{key}/reopen").status_code, 409)
         self.assertEqual(len(self.client.get("/api/state").json()["tasks"]), 2)
 
-    def test_rejects_invalid_worker_metadata_during_import_preview(self):
+    def test_rejects_invalid_recurrence_metadata_during_import_preview(self):
         self.login()
         self.task(title="Проверка", planned_date="2026-11-28", recurrence={"frequency": "monthly"})
-        self.assertEqual(self.client.patch("/api/settings", json={"morning_time": "08:00+01:00"}).status_code, 422)
         data = self.client.get("/api/export/json").json()
         data["tasks"][0]["generated_through"] = "invalid"
         response = self.client.post("/api/import/preview", json=data)
@@ -280,12 +279,21 @@ class ApiTests(unittest.TestCase):
             [(start + timedelta(days=offset)).isoformat() for offset in (15, 30, 45)],
         )
 
-    def test_worker_uses_local_reminder_time_and_deduplicates(self):
+    def test_legacy_export_preserves_dates_without_notifications(self):
         self.login()
-        self.task(title="Оплата", planned_date="2026-11-28", planned_time="09:00", reminders=[{"kind": "planned"}])
-        with locked_store() as (store, account):
-            for _ in range(2):
-                schedule(store, account["settings"], datetime(2026, 11, 28, 1, tzinfo=UTC))
-            notifications = list(store.data["notifications"].values())
-            self.assertEqual(len(notifications), 1)
-            self.assertEqual(notifications[0]["due_at"], "2026-11-28T01:00:00+00:00")
+        self.task(title="Legacy", planned_date="2026-11-28", planned_time="09:00", deadline="2026-11-29")
+        data = self.client.get("/api/export/json").json()
+        data["notifications"] = [{"id": "legacy"}]
+        data["settings"].update(timezone="Asia/Irkutsk", quiet_start="20:00", notifications_enabled=True)
+        data["tasks"][0]["reminders"] = [{"kind": "planned"}]
+        response = self.client.post("/api/import/restore", json=data)
+        self.assertEqual(response.status_code, 200, response.text)
+        for path in ("/api/export/json", "/api/state"):
+            state = self.client.get(path).json()
+            self.assertNotIn("notifications", state)
+            self.assertEqual(state["settings"], {"timezone": "Asia/Irkutsk"})
+            task = state["tasks"][0]
+            self.assertNotIn("reminders", task)
+            self.assertEqual(task["planned_time"], "09:00:00")
+            self.assertEqual(task["deadline"], "2026-11-29")
+        self.assertIn(self.client.get("/api/push").status_code, (404, 405))

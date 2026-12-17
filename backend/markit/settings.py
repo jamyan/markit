@@ -1,5 +1,10 @@
-from datetime import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+def current_settings(settings):
+    # Older databases and v1 exports may include obsolete delivery preferences.
+    retired = {"notifications_enabled", "quiet_start", "quiet_end", "morning_time", "evening_time"}
+    return {key: value for key, value in settings.items() if key not in retired}
 
 
 def validate_settings(settings):
@@ -8,13 +13,3 @@ def validate_settings(settings):
             ZoneInfo(settings["timezone"])
         except (TypeError, ValueError, ZoneInfoNotFoundError) as exc:
             raise ValueError("Некорректный часовой пояс") from exc
-    for key in ("quiet_start", "quiet_end", "evening_time", "morning_time"):
-        value = settings.get(key)
-        if value is None or value == "":
-            continue
-        try:
-            parsed = time.fromisoformat(value)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("Некорректное время") from exc
-        if parsed.tzinfo is not None:
-            raise ValueError("Укажите местное время без часового смещения")

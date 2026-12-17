@@ -11,7 +11,7 @@ from .auth import authenticated, router as auth_router
 from .db import Session, accounts
 from .domain import descendants
 from .extras import router as extras_router
-from .settings import validate_settings
+from .settings import current_settings, validate_settings
 from .store import locked_store, now, uid
 from .sync import SyncOperation, account_owner, apply_sync, fingerprint, task_id_available
 from .tasks import TaskInput, complete, edit_series, ensure_completion_successor, generate_scheduled, make_task, move_schedule_controller, next_position, save_task
@@ -52,8 +52,8 @@ def state(since: str | None = None):
     with locked_store() as (store, account):
         generate_scheduled(store, account["settings"])
         snapshot = {
-            **{key: sorted(store.data[key].values(), key=lambda item: item["id"]) for key in ("tasks", "lists", "categories", "notifications")},
-            "settings": account["settings"],
+            **{key: sorted(store.data[key].values(), key=lambda item: item["id"]) for key in ("tasks", "lists", "categories")},
+            "settings": current_settings(account["settings"]),
             "owner": account_owner(store, account["id"]),
         }
         revision = fingerprint(snapshot)
@@ -334,7 +334,7 @@ def group_action(kind: Literal["categories", "lists"], key: str, action: Literal
 def settings(values: dict):
     validate_settings(values)
     with locked_store() as (store, account):
-        result = {**account["settings"], **values}
+        result = current_settings({**account["settings"], **values})
         store.db.execute(update(accounts).where(accounts.c.id == account["id"]).values(settings=result))
         return result
 

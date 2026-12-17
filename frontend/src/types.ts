@@ -1,10 +1,3 @@
-export interface Reminder {
-  kind: 'planned' | 'deadline' | 'absolute' | 'overdue'
-  minutes_before?: number
-  at?: string
-  daily?: boolean
-}
-
 export interface Recurrence {
   frequency: '' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'weekdays' | 'weekends' | 'custom'
   interval?: number
@@ -34,7 +27,6 @@ export interface Task {
   completed_at: string | null
   deleted_at: string | null
   recurrence: Partial<Recurrence> | null
-  reminders: Reminder[] | null
   series_id?: string | null
   skipped_at?: string | null
   paused_at?: string | null
@@ -51,22 +43,12 @@ export interface Folder {
   category_id?: string
 }
 
-export interface Notice {
-  id: string
-  title: string
-  body: string
-  task_id?: string
-  created_at: string
-  read_at?: string | null
-}
-
 export interface State {
   tasks: Task[]
   categories: Folder[]
   lists: Folder[]
-  notifications: Notice[]
   settings: Record<string, unknown>
 }
 
 export type TaskPatch = Partial<Pick<Task, 'title' | 'description' | 'category_id' | 'list_id' | 'parent_id' |
-  'planned_date' | 'planned_time' | 'deadline' | 'priority' | 'position' | 'recurrence' | 'reminders' | 'completed_at'>>
+  'planned_date' | 'planned_time' | 'deadline' | 'priority' | 'position' | 'recurrence' | 'completed_at'>>

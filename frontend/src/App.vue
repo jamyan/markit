@@ -2,8 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  Archive, ArrowDown, ArrowRight, ArrowUp, Bell, CalendarDays, CalendarRange, Check, ChevronDown, ChevronLeft, ChevronRight,
-  CircleCheck, ClipboardList, FolderPlus, Inbox, ListTodo, Menu, Moon, Plus, Repeat2, Search, Settings, SlidersHorizontal, Sun, Trash2, X,
+  Archive, ArrowDown, ArrowRight, ArrowUp, CalendarDays, CalendarRange, Check, ChevronDown, ChevronLeft, ChevronRight,
+  CircleCheck, ClipboardList, FolderPlus, Inbox, ListTodo, Menu, Plus, Repeat2, Search, Settings, SlidersHorizontal, Sun, Trash2, X,
 } from 'lucide-vue-next'
 import { addDays, dateKey, formatDay, formatTaskTime, nextMonday, taskDateStatus } from './dates'
 import { folderIcon } from './icons'
@@ -19,10 +19,10 @@ const nav = [
   { key: 'today', label: 'Сегодня', icon: Sun }, { key: 'tomorrow', label: 'Завтра', icon: ArrowRight },
   { key: 'week', label: 'Следующие 7 дней', icon: CalendarRange }, { key: 'calendar', label: 'Календарь', icon: CalendarDays },
   { key: 'inbox', label: 'Входящие', icon: Inbox }, { key: 'all', label: 'Все задачи', icon: ListTodo },
-  { key: 'planning', label: 'Вечернее планирование', icon: Moon }, { key: 'recurring', label: 'Повторяющиеся', icon: Repeat2 },
+  { key: 'recurring', label: 'Повторяющиеся', icon: Repeat2 },
 ]
 const tools = [
-  { key: 'notifications', label: 'Уведомления', icon: Bell }, { key: 'completed', label: 'Выполненные', icon: CircleCheck },
+  { key: 'completed', label: 'Выполненные', icon: CircleCheck },
   { key: 'archive', label: 'Архив', icon: Archive }, { key: 'trash', label: 'Корзина', icon: Trash2 }, { key: 'settings', label: 'Настройки', icon: Settings },
 ]
 const route = useRoute()
@@ -41,7 +41,7 @@ const group = computed(() => section.value.startsWith('category-') ? workspace.s
   : section.value.startsWith('list-') ? workspace.state.lists.find(item => item.id === section.value.slice(5)) : undefined)
 const label = computed(() => group.value?.name || [...nav, ...tools].find(item => item.key === section.value)?.label || 'Задачи')
 const subtitle = computed(() => section.value === 'today' ? formatDay(today.value, { weekday: 'long', month: 'long', day: 'numeric' })
-  : section.value === 'tomorrow' || section.value === 'planning' ? formatDay(tomorrow.value, { weekday: 'long', month: 'long', day: 'numeric' }) : '')
+  : section.value === 'tomorrow' ? formatDay(tomorrow.value, { weekday: 'long', month: 'long', day: 'numeric' }) : '')
 const now = ref(new Date())
 const timezone = computed(() => String(workspace.state.settings.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone))
 const today = computed(() => dateKey(now.value, timezone.value))
@@ -54,7 +54,7 @@ const quickInput = ref<HTMLInputElement>()
 const searchField = ref<HTMLInputElement>()
 const search = ref('')
 const filterOpen = ref(false)
-const filters = ref({ status: '', priority: '', category: '', list: '', planned: '', deadline: '', reminders: false, children: false, recurring: false })
+const filters = ref({ status: '', priority: '', category: '', list: '', planned: '', deadline: '', children: false, recurring: false })
 const sort = ref('position')
 const selecting = ref(false)
 const checked = ref(new Set<string>())
@@ -90,7 +90,6 @@ const overdue = (task: Task) => {
 const inbox = (task: Task) => !task.category_id && !task.list_id
 const activeToday = computed(() => active.value.filter(task => task.planned_date === today.value))
 const completedToday = computed(() => workspace.state.tasks.filter(task => !task.deleted_at && task.completed_at && dateKey(new Date(task.completed_at), timezone.value) === today.value))
-const unread = computed(() => workspace.state.notifications.filter(item => !item.read_at).length)
 const folderCount = (item: Folder) => active.value.filter(task => item.category_id ? task.list_id === item.id : task.category_id === item.id).length
 const folderName = (task: Task) => lookup.value.get(task.list_id || task.category_id || '')
 const children = computed(() => {
@@ -104,7 +103,7 @@ const children = computed(() => {
   return result
 })
 
-const listSection = computed(() => !['settings', 'notifications', 'archive', 'calendar'].includes(section.value))
+const listSection = computed(() => !['settings', 'archive', 'calendar'].includes(section.value))
 const canCreate = computed(() => listSection.value && !['trash', 'completed'].includes(section.value) && workspace.localReady)
 const searchFolders = computed(() => search.value.trim() ? [...categories.value, ...lists.value].filter(item => item.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())) : [])
 const matches = (task: Task) => {
@@ -117,7 +116,6 @@ const matches = (task: Task) => {
     && (!settings.list || settings.list === task.list_id)
     && (!settings.planned || settings.planned === task.planned_date)
     && (!settings.deadline || settings.deadline === task.deadline?.slice(0, 10))
-    && (!settings.reminders || Boolean(task.reminders?.length))
     && (!settings.recurring || Boolean(task.recurrence?.frequency || task.series_id))
     && (!settings.children || Boolean(children.value.get(task.id)?.length))
 }
@@ -148,12 +146,6 @@ const blocks = computed(() => {
       return { key: day, name: formatDay(day, { weekday: 'long', month: 'long', day: 'numeric' }), date: day, items: choose(task => task.planned_date === day) }
     })
     case 'inbox': return [{ key: 'inbox', name: 'Задачи', items: choose(inbox) }]
-    case 'planning': return [
-      { key: 'tomorrow', name: 'Завтра', items: items.filter(task => task.planned_date === tomorrow.value), date: tomorrow.value },
-      { key: 'today', name: 'Невыполненные сегодня', items: activeToday.value.filter(task => !overdue(task)), date: today.value },
-      { key: 'overdue', name: 'Просроченные', items: items.filter(task => overdue(task) && task.planned_date !== tomorrow.value) },
-      { key: 'inbox', name: 'Входящие без даты', items: items.filter(task => inbox(task) && !task.planned_date && !overdue(task)) },
-    ]
     case 'recurring': return [{ key: 'recurring', name: 'Активные экземпляры', items: items.filter(task => task.recurrence?.frequency || task.series_id) }]
     case 'completed': return [{ key: 'done', name: 'История', items: completed }]
     case 'trash': return [{ key: 'trash', name: 'Удалённые задачи', items: workspace.state.tasks.filter(task => task.deleted_at) }]
@@ -163,19 +155,34 @@ const blocks = computed(() => {
   }
 })
 
+function listChildren(task: Task) {
+  if (task.deleted_at) return []
+  const items = children.value.get(task.id) ?? []
+  if (section.value === 'completed' || filters.value.status === 'completed' || task.completed_at || task.skipped_at) {
+    return items.filter(child => child.completed_at || child.skipped_at)
+  }
+  return workspace.state.settings.show_completed_children === false || filters.value.status === 'active'
+    ? items.filter(child => !child.completed_at && !child.skipped_at) : items
+}
+
 function rows(tasks: Task[]) {
   const visible = tasks.filter(matches).sort(compare)
   const ids = new Set(visible.map(task => task.id))
-  const result: { task: Task; depth: number }[] = []
+  const result: { task: Task; depth: number; progress?: string }[] = []
   const visited = new Set<string>()
   function visit(task: Task, depth: number) {
     if (visited.has(task.id)) return
     visited.add(task.id)
-    result.push({ task, depth })
-    if (!openTrees.value.has(task.id) && !search.value.trim()) return
-    for (const child of [...(children.value.get(task.id) || [])].sort(compare)) if (ids.has(child.id)) visit(child, depth + 1)
+    const nested = listChildren(task)
+    const all = children.value.get(task.id) ?? []
+    const progress = nested.length ? all.filter(child => child.completed_at || child.skipped_at).length + '/' + all.length : undefined
+    result.push({ task, depth, progress })
+    if (!openTrees.value.has(task.id)) return
+    for (const child of [...nested].sort(compare)) visit(child, depth + 1)
   }
-  for (const task of visible) if (!task.parent_id || !ids.has(task.parent_id)) visit(task, 0)
+  for (const task of visible) {
+    if (!task.parent_id || !ids.has(task.parent_id) || search.value.trim() && !openTrees.value.has(task.parent_id)) visit(task, 0)
+  }
   return result
 }
 const calendarDays = computed(() => {
@@ -226,7 +233,7 @@ async function logout() {
 }
 async function create(title = quick.value, parent?: Task, forcedDate?: string) {
   if (!title.trim()) return
-  const date = forcedDate ?? (section.value === 'today' ? today.value : ['tomorrow', 'planning'].includes(section.value) ? tomorrow.value : null)
+  const date = forcedDate ?? (section.value === 'today' ? today.value : section.value === 'tomorrow' ? tomorrow.value : null)
   const patch: TaskPatch = { title: title.trim(), planned_date: parent ? null : date, parent_id: parent?.id ?? null,
     list_id: parent?.list_id ?? (group.value?.category_id ? group.value.id : null), category_id: parent?.category_id ?? group.value?.category_id ?? group.value?.id ?? null }
   if (await safely(() => workspace.mutate('/tasks', 'POST', patch)) && !parent) quick.value = ''
@@ -461,7 +468,7 @@ watch(section, key => {
   filterOpen.value = false
   const saved = JSON.parse(localStorage.getItem('mark-view-' + key) || '{}')
   sort.value = saved.sort || 'position'
-  filters.value = { status: '', priority: '', category: '', list: '', planned: '', deadline: '', reminders: false, children: false, recurring: false, ...saved.filters }
+  filters.value = { status: '', priority: '', category: '', list: '', planned: '', deadline: '', children: false, recurring: false, ...saved.filters }
 }, { immediate: true })
 watch([filters, sort], () => localStorage.setItem('mark-view-' + section.value, JSON.stringify({ sort: sort.value, filters: filters.value })), { deep: true })
 watch(() => workspace.state.settings.theme, theme => {
@@ -564,7 +571,7 @@ onUnmounted(() => {
       </section>
       <nav aria-label="История и настройки" class="nav-group nav-tools">
         <button v-for="item in tools" :key="item.key" type="button" class="nav-item" :class="{ 'nav-active': section === item.key }" :aria-current="section === item.key ? 'page' : undefined" @click="navigate(item.key)">
-          <component :is="item.icon" /><span>{{ item.label }}</span><span v-if="item.key === 'notifications' && unread" class="nav-count">{{ unread }}</span>
+          <component :is="item.icon" /><span>{{ item.label }}</span>
         </button>
       </nav>
     </aside>
@@ -572,7 +579,6 @@ onUnmounted(() => {
     <main class="main" @click="menu = undefined">
       <header class="topbar">
         <button type="button" class="icon-button mobile-menu" aria-label="Открыть меню" title="Открыть меню" @click.stop="drawer = true"><Menu /></button>
-        <button type="button" class="icon-button" title="Уведомления" aria-label="Уведомления" @click="navigate('notifications')"><Bell /><span v-if="unread" class="unread-dot"></span></button>
       </header>
       <SyncStatus />
       <form v-if="workspace.authRequired" class="offline sync-login" @submit.prevent="authenticate">
@@ -608,7 +614,6 @@ onUnmounted(() => {
           <label>Список<select v-model="filters.list"><option value="">Все</option><option v-for="item in lists" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
           <label>Дата<input v-model="filters.planned" type="date"></label>
           <label>Дедлайн<input v-model="filters.deadline" type="date"></label>
-          <label class="inline-control"><input v-model="filters.reminders" type="checkbox"> С напоминаниями</label>
           <label class="inline-control"><input v-model="filters.children" type="checkbox"> С подзадачами</label>
           <label class="inline-control"><input v-model="filters.recurring" type="checkbox"> С повторением</label>
           <button type="button" class="outline" :disabled="!workspace.localReady" @click="selecting = !selecting; checked.clear()">{{ selecting ? 'Снять выделение' : 'Выделить несколько' }}</button>
@@ -622,18 +627,6 @@ onUnmounted(() => {
         </div>
 
         <SettingsPane v-if="section === 'settings'" @alert="alert" @logout="logout" />
-        <section v-else-if="section === 'notifications'" aria-label="Уведомления">
-          <div v-if="!workspace.state.notifications.length" class="empty"><Bell /><p>Уведомлений пока нет</p></div>
-          <article v-for="notice in workspace.state.notifications" :key="notice.id" class="notice" :class="{ unread: !notice.read_at }">
-            <strong>{{ notice.title }}</strong><span class="muted">{{ formatDay(notice.created_at) }}</span>
-            <p>{{ notice.body }}</p>
-            <div class="toolbar">
-              <button v-if="notice.task_id" type="button" class="text-button" @click="openTask(notice.task_id)">Открыть задачу</button>
-              <button v-if="!notice.read_at" type="button" class="text-button" :disabled="workspace.offline || workspace.busy" @click="safely(() => workspace.mutate('/notifications/' + notice.id + '/read', 'POST'))">Прочитано</button>
-              <button v-if="notice.task_id" type="button" class="text-button" :disabled="workspace.offline || workspace.busy" @click="safely(() => workspace.mutate('/notifications/' + notice.id + '/snooze', 'POST', { minutes: 15 }))">Через 15 мин.</button>
-            </div>
-          </article>
-        </section>
         <section v-else-if="section === 'calendar'" aria-label="Календарь">
           <div class="calendar-toolbar">
             <div class="toolbar">
@@ -667,27 +660,26 @@ onUnmounted(() => {
         </section>
         <template v-if="listSection">
           <template v-for="block in blocks" :key="block.key">
-            <section v-if="!('fold' in block) && (rows(block.items).length || ['today', 'tomorrow', 'planning', 'week'].includes(section) && block.key !== 'overdue')"
+            <section v-if="!('fold' in block) && (rows(block.items).length || ['today', 'tomorrow', 'week'].includes(section) && block.key !== 'overdue')"
               class="task-block" :data-plan-date="'date' in block ? block.date : undefined" :class="{ 'overdue-block': block.key === 'overdue' }" @dragover.prevent @drop="dropDate('date' in block ? block.date : undefined)">
               <h2>{{ block.name }} <span class="count">{{ block.items.filter(matches).length }}</span></h2>
               <p v-if="!rows(block.items).length" class="block-empty">{{ block.key === 'today' ? 'На сегодня задач нет' : 'Нет задач' }}</p>
-              <TaskRow v-for="{ task, depth } in rows(block.items)" :key="task.id" :task="task" :today="today" :depth="depth" :numeric-dates="numericDates" :twelve-hour="twelveHour" :section-date="'date' in block ? block.date : undefined"
+              <TaskRow v-for="{ task, depth, progress } in rows(block.items)" :progress="progress" :key="task.id" :task="task" :today="today" :depth="depth" :numeric-dates="numericDates" :twelve-hour="twelveHour" :section-date="'date' in block ? block.date : undefined"
                 :selected="selected?.id === task.id" :checked="checked.has(task.id)" :selecting="selecting"
                 :dragging="dragged?.id === task.id" :draggable="workspace.localReady && sort === 'position' && !task.deleted_at && !task.completed_at"
                 :open="openTrees.has(task.id)" :folder="folderName(task)"
-                :progress="children.get(task.id)?.length ? children.get(task.id)!.filter(item => item.completed_at).length + '/' + children.get(task.id)!.length : undefined"
                 @open="openTask(task.id)" @complete="complete(task)" @toggle="toggleTree(task.id)" @select="markChecked(task.id)"
                 @context="openMenu(task, $event)" @drag="drag($event, task)" @dragend="dragged = undefined" @drop="drop($event, task, 'date' in block ? block.date : undefined)"
                 @touch-start="dragged = task" @touch-drop="touchDrop" />
             </section>
             <details v-else-if="'fold' in block && completionDisplay !== 'hidden'" :open="completionDisplay === 'expanded'" class="completed-block">
               <summary><Check /> {{ block.name }} <span class="count">{{ block.items.filter(matches).length }}</span></summary>
-              <TaskRow v-for="{ task, depth } in rows(block.items)" :key="task.id" :task="task" :today="today" :depth="depth" :numeric-dates="numericDates" :twelve-hour="twelveHour"
+              <TaskRow v-for="{ task, depth, progress } in rows(block.items)" :progress="progress" :key="task.id" :task="task" :today="today" :depth="depth" :numeric-dates="numericDates" :twelve-hour="twelveHour"
                 :selected="selected?.id === task.id" :checked="false" :selecting="false" :dragging="false" :draggable="false"
                 :open="openTrees.has(task.id)" :folder="folderName(task)" @open="openTask(task.id)" @complete="complete(task)" @toggle="toggleTree(task.id)" @context="openMenu(task, $event)" />
             </details>
           </template>
-          <div v-if="!['today', 'tomorrow', 'planning', 'week'].includes(section) && blocks.every(block => !rows(block.items).length) && (section !== 'trash' || !trashedGroups.length)" class="empty">
+          <div v-if="!['today', 'tomorrow', 'week'].includes(section) && blocks.every(block => !rows(block.items).length) && (section !== 'trash' || !trashedGroups.length)" class="empty">
             <ClipboardList /><p>{{ search.trim() ? 'Задачи не найдены' : section === 'trash' ? 'Корзина пуста' : 'Задач пока нет' }}</p>
             <button v-if="canCreate" type="button" class="text-button" @click="quickInput?.focus()"><Plus /> Добавить задачу</button>
           </div>
@@ -699,7 +691,7 @@ onUnmounted(() => {
       :read-only="!workspace.localReady" :busy="false" :hide-completed-children="workspace.state.settings.show_completed_children === false" @close="openTask()" @save="saveTask"
       @remove="taskAction(selected, 'delete')" @child="create($event, selected)" @open="openTask" />
     <nav v-if="!selected" class="mobile-nav" aria-label="Быстрая навигация">
-      <button v-for="item in [nav[0], nav[1], nav[4], nav[6]]" :key="item.key" type="button" :class="{ 'mobile-active': section === item.key }" @click="navigate(item.key)"><component :is="item.icon" />{{ item.key === 'planning' ? 'Планирование' : item.label }}</button>
+      <button v-for="item in [nav[0], nav[1], nav[4]]" :key="item.key" type="button" :class="{ 'mobile-active': section === item.key }" @click="navigate(item.key)"><component :is="item.icon" />{{ item.label }}</button>
     </nav>
     <div v-if="menu" class="menu-shield" @click="menu = undefined"></div>
     <section v-if="menu" ref="menuPanel" class="context-menu" aria-label="Действия с задачей">

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, Check, ChevronDown, ChevronRight, Flag, GripVertical, Link2, MoreHorizontal, Repeat2 } from 'lucide-vue-next'
+import { Pencil, Check, ChevronDown, ChevronRight, Flag, GripVertical, Link2, MoreHorizontal, Repeat2 } from 'lucide-vue-next'
 import { formatTaskDate, formatTaskTime, taskDateStatus } from './dates'
 import type { Task } from './types'
 import { computed } from 'vue'
@@ -41,9 +41,10 @@ function startTouch(event: PointerEvent) {
       @click="selecting ? emit('select') : emit('complete')">
       <Check v-if="selecting ? checked : task.completed_at || task.skipped_at" />
     </button>
-    <button type="button" class="task-content" @click="selecting ? emit('select') : emit('open')">
+    <button type="button" class="task-content" :aria-expanded="progress && !selecting ? open : undefined"
+      @click="selecting ? emit('select') : progress ? emit('toggle') : emit('open')">
       <span class="task-title" :class="{ completed: task.completed_at || task.skipped_at }">{{ task.title }}</span>
-      <span v-if="folder || showDate || task.planned_time || task.deadline || task.recurrence?.frequency || task.series_id || task.reminders?.length || progress || task.skipped_at" class="task-meta">
+      <span v-if="folder || showDate || task.planned_time || task.deadline || task.recurrence?.frequency || task.series_id || progress || task.skipped_at" class="task-meta">
         <span v-if="task.skipped_at">Пропущено</span>
         <span v-if="task.paused_at">Серия на паузе</span>
         <span v-if="folder">{{ folder }}</span>
@@ -56,10 +57,10 @@ function startTouch(event: PointerEvent) {
           <span v-if="delay.deadlineDays && !task.completed_at"> · +{{ delay.deadlineDays }} дн.</span>
         </span>
         <span v-if="task.recurrence?.frequency || task.series_id" title="Повторяющаяся задача"><Repeat2 /></span>
-        <span v-if="task.reminders?.length" title="Есть напоминания"><Bell /></span>
         <span v-if="progress" title="Прогресс подзадач"><Link2 /> {{ progress }}</span>
       </span>
     </button>
+    <button v-if="progress && !selecting" type="button" class="icon-button" aria-label="Открыть задачу" title="Открыть задачу" @click="emit('open')"><Pencil /></button>
     <Flag v-if="task.priority" class="priority-flag" :class="`priority-${task.priority}`"
       role="img" :aria-label="['', 'Низкий приоритет', 'Средний приоритет', 'Высокий приоритет'][task.priority]" />
     <button type="button" class="icon-button row-more" title="Действия с задачей" aria-label="Действия с задачей" @click.stop="emit('context', $event)"><MoreHorizontal /></button>

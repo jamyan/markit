@@ -23,6 +23,13 @@ const assert = require('node:assert/strict')
   }
   try {
     await signIn(desktop)
+    const sidebar = desktop.getByRole('navigation', { name: 'Задачи', exact: true })
+    for (const name of ['Сегодня', 'Завтра', 'Следующие 7 дней', 'Календарь']) {
+      await sidebar.getByRole('button', { name, exact: true }).waitFor()
+    }
+    assert.equal(await sidebar.getByText(/планирование/i).count(), 0)
+    await desktop.goto(base + '/planning')
+    await desktop.waitForURL('**/today')
     await desktop.getByLabel('Название новой задачи').fill(created)
     await desktop.getByLabel('Название новой задачи').press('Enter')
     await desktop.getByRole('button', { name: new RegExp(created) }).waitFor()
@@ -44,6 +51,8 @@ const assert = require('node:assert/strict')
     await desktop.keyboard.press('Escape')
 
     await signIn(mobile)
+    const bottom = mobile.getByRole('navigation', { name: 'Быстрая навигация' })
+    assert.deepEqual(await bottom.getByRole('button').allTextContents().then(labels => labels.map(label => label.trim())), ['Сегодня', 'Завтра', 'Входящие'])
     await mobile.getByRole('navigation', { name: 'Быстрая навигация' }).getByRole('button', { name: 'Завтра' }).click()
     await mobile.getByRole('button', { name: new RegExp(created) }).click()
     assert.equal(await mobile.getByLabel('Описание Markdown').inputValue(), 'Проверка с двух устройств')
@@ -63,6 +72,26 @@ const assert = require('node:assert/strict')
     await mobile.getByRole('button', { name: new RegExp(created) }).waitFor()
     await desktop.reload()
     await desktop.getByRole('button', { name: new RegExp(created) }).waitFor()
+
+    const child = 'Без даты ' + Date.now()
+    await desktopRow.locator('.task-content').click()
+    await editor.getByLabel('Новая подзадача').fill(child)
+    await editor.getByLabel('Новая подзадача').press('Enter')
+    await editor.getByText(child, { exact: true }).waitFor()
+    await editor.getByRole('button', { name: 'Закрыть задачу' }).click()
+    for (const page of [desktop, mobile]) {
+      if (page === mobile) await page.reload()
+      const row = page.locator('.task-row').filter({ hasText: created })
+      const nested = page.locator('.task-row').filter({ hasText: child })
+      await row.getByLabel('Развернуть подзадачи').waitFor()
+      await row.locator('.task-content').click()
+      await nested.waitFor()
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+      await row.getByLabel('Свернуть подзадачи').click()
+      await nested.waitFor({ state: 'hidden' })
+      await row.getByLabel('Открыть задачу').click()
+      await page.getByLabel('Закрыть задачу').click()
+    }
 
     const category = `Категория ${created}`
     const list = `Список ${created}`

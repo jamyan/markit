@@ -53,7 +53,7 @@ test('installation precaches the release and serves nested offline navigations',
     origin + '/index.html', origin + '/assets/app.js', origin + '/manifest.webmanifest',
   ])
   const offlinePage = await dispatch('fetch', {
-    request: { url: origin + '/planning?task=42', method: 'GET', mode: 'navigate' },
+    request: { url: origin + '/today?task=42', method: 'GET', mode: 'navigate' },
   }) as Response
   assert.equal(await offlinePage.text(), origin + '/index.html')
   assert.equal(dispatch('fetch', { request: { url: origin + '/healthz', method: 'GET' } }), undefined)

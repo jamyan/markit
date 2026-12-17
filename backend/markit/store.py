@@ -15,12 +15,21 @@ def uid():
     return str(uuid4())
 
 
+def strip_legacy_fields(task):
+    task.pop("reminders", None)
+    if task.get("series_template"):
+        task["series_template"].pop("reminders", None)
+
+
 class Store:
     def __init__(self, db):
         self.db = db
         self.changed_tasks = set()
-        self.data = {name: {} for name in ("tasks", "categories", "lists", "notifications", "subscriptions")}
-        for kind, key, data in db.execute(select(records)):
+        self.data = {name: {} for name in ("tasks", "categories", "lists")}
+        kinds = (*self.data, "requests", "task_tombstones")
+        for kind, key, data in db.execute(select(records).where(records.c.kind.in_(kinds))):
+            if kind == "tasks":
+                strip_legacy_fields(data)
             self.data.setdefault(kind, {})[key] = data
 
     def put(self, kind, data):

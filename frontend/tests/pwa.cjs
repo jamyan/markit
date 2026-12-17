@@ -51,7 +51,7 @@ async function main() {
         const db = open.result
         const write = db.transaction('cache', 'readwrite')
         write.objectStore('cache').put({
-          tasks: [], categories: [], lists: [], notifications: [], settings: { timezone: 'Asia/Irkutsk' },
+          tasks: [], categories: [], lists: [], settings: { timezone: 'Asia/Irkutsk' },
         }, 'state')
         write.oncomplete = () => { db.close(); resolve() }
         write.onerror = () => { db.close(); reject(write.error) }

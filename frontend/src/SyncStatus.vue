@@ -11,7 +11,7 @@ const choices = ref<Record<string, Record<string, string>>>({})
 const message = ref('')
 const labels: Record<string, string> = {
   title: 'Название', description: 'Описание', planned_date: 'Дата', planned_time: 'Время', deadline: 'Дедлайн',
-  priority: 'Приоритет', position: 'Порядок', recurrence: 'Повторения', reminders: 'Напоминания',
+  priority: 'Приоритет', position: 'Порядок', recurrence: 'Повторения',
 }
 const current = (id: string) => workspace.serverTasks.find(task => task.id === id)
 const folders = () => workspace.state.categories.filter(item => !item.deleted_at && !item.archived_at)

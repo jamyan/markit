@@ -16,9 +16,6 @@ x-application: &application
     DATABASE_URL: postgresql+psycopg://markit:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgresql:5432/${POSTGRES_DB:-markit}
     APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env}
     COOKIE_SECURE: ${COOKIE_SECURE:-true}
-    VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
-    VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
-    VAPID_SUBJECT: ${VAPID_SUBJECT:-}
   logging: *logging
   security_opt:
     - no-new-privileges:true
@@ -61,22 +58,6 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
-
-  notification-worker:
-    <<: *application
-    command: ["python", "-m", "markit.worker"]
-    restart: unless-stopped
-    init: true
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-    networks: [database, outbound]
-    healthcheck:
-      test: ["CMD", "python", "-c", "from pathlib import Path; from time import time; raise SystemExit(not (0 <= time()-Path('/tmp/markit-worker').stat().st_mtime < 120))"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 60s
 
   frontend:
     image: markit-frontend:${MARKIT_VERSION:-local}
@@ -128,7 +109,6 @@ networks:
     internal: true
   web:
     internal: true
-  outbound:
 
 volumes:
   database:

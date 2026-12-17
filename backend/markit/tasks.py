@@ -1,8 +1,7 @@
 from datetime import date, datetime, time, timedelta
-from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 
 from .domain import descendants, validate_tree
 from .recurrence import next_date, normalize_rule
@@ -10,21 +9,8 @@ from .store import now, uid
 
 TASK_FIELDS = (
     "title", "description", "category_id", "list_id", "parent_id", "planned_date", "planned_time",
-    "deadline", "priority", "recurrence", "reminders",
+    "deadline", "priority", "recurrence",
 )
-
-
-class Reminder(BaseModel):
-    kind: Literal["planned", "deadline", "absolute", "overdue"]
-    minutes_before: int = Field(default=0, ge=0, le=10 * 365 * 1440)
-    at: datetime | None = None
-    daily: bool = False
-
-    @model_validator(mode="after")
-    def validate_absolute_time(self):
-        if self.kind == "absolute" and self.at is None:
-            raise ValueError("Укажите дату и время напоминания")
-        return self
 
 
 class TaskInput(BaseModel):
@@ -41,7 +27,6 @@ class TaskInput(BaseModel):
     position: FiniteFloat | None = None
     completed_at: datetime | None = None
     recurrence: dict | None = None
-    reminders: list[Reminder] = Field(default_factory=list, max_length=100)
 
     @field_validator("recurrence")
     @classmethod
@@ -150,7 +135,7 @@ def edit_series(store, original, values, scope):
     boundary = original.get("occurrence") or original.get("planned_date") or ""
     if scope == "all":
         boundary = min((item.get("occurrence") or item.get("planned_date") or boundary for item in members), default=boundary)
-    propagating = {key: value for key, value in changed.items() if key not in {"planned_date", "position", "deadline", "reminders", "parent_id", "recurrence"}}
+    propagating = {key: value for key, value in changed.items() if key not in {"planned_date", "position", "deadline", "parent_id", "recurrence"}}
     for item in members:
         if item["id"] == original["id"] or item.get("completed_at") or item.get("skipped_at"):
             continue
@@ -231,11 +216,6 @@ def spawn_occurrence(store, task, day, number):
     values["planned_date"] = day.isoformat()
     if values["deadline"]:
         values["deadline"] = (date.fromisoformat(values["deadline"]) + delta).isoformat()
-    values["reminders"] = [
-        {**reminder, "at": (datetime.fromisoformat(reminder["at"]) + delta).isoformat()}
-        if reminder.get("at") else reminder
-        for reminder in values["reminders"]
-    ]
     result = make_task(values, store)
     result.update(series_id=task["series_id"], occurrence=day.isoformat(), occurrence_number=number, generated_from=task["id"])
     return store.put("tasks", place(result, store))

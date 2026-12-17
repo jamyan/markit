@@ -1,4 +1,4 @@
-import type { Recurrence, Reminder, State, Task, TaskPatch } from './types'
+import type { Recurrence, State, Task, TaskPatch } from './types'
 
 export type TaskAction = 'create' | 'patch' | 'delete' | 'complete' | 'reopen' | 'restore' | 'purge' | 'skip' | 'pause' | 'resume' | 'duplicate'
 
@@ -102,7 +102,7 @@ function createTask(id: string, position: number, timestamp: string, data: TaskP
   const task: StoredTask = {
     title: '', description: '', category_id: null, list_id: null, parent_id: null,
     planned_date: null, planned_time: null, deadline: null, priority: 0, position,
-    recurrence: null, reminders: [], ...data,
+    recurrence: null, ...data,
     id, created_at: timestamp, updated_at: timestamp, completed_at: null, deleted_at: null,
   }
   task.position ??= position
@@ -120,7 +120,7 @@ function applyPatch(task: StoredTask, patch: TaskPatch, stamp: string) {
   return updated
 }
 
-const nonPropagatingFields = new Set(['planned_date', 'position', 'deadline', 'reminders', 'parent_id', 'recurrence'])
+const nonPropagatingFields = new Set(['planned_date', 'position', 'deadline', 'parent_id', 'recurrence'])
 
 function comparableRule(rule: Partial<Recurrence> | null | undefined) {
   if (!rule?.frequency) return null
@@ -137,17 +137,9 @@ function sameRule(left: Task['recurrence'], right: TaskPatch['recurrence']) {
   return JSON.stringify(comparableRule(left)) === JSON.stringify(comparableRule(right))
 }
 
-function comparableReminders(reminders: Reminder[] | null | undefined) {
-  return (reminders ?? []).map(reminder => ({
-    kind: reminder.kind, minutes_before: reminder.minutes_before ?? 0,
-    at: reminder.at?.slice(0, 16), daily: reminder.daily ?? false,
-  }))
-}
-
 export function changedTaskFields(task: Task, patch: TaskPatch): TaskPatch {
   return Object.fromEntries(Object.entries(patch).filter(([name, value]) => {
     if (name === 'recurrence') return !sameRule(task.recurrence, patch.recurrence)
-    if (name === 'reminders') return JSON.stringify(comparableReminders(task.reminders)) !== JSON.stringify(comparableReminders(patch.reminders))
     if (name === 'planned_time') return task.planned_time?.slice(0, 5) !== patch.planned_time?.slice(0, 5)
     return task[name as keyof Task] !== value
   }))
@@ -255,10 +247,10 @@ export function applyTaskOperation(state: State, operation: TaskOperation): Stat
     for (const source of tree) {
       const copyId = ids[source.id]
       if (tasks.has(copyId)) continue
-      const { title, description, category_id, list_id, parent_id, planned_date, planned_time, deadline, priority, recurrence, reminders } = source
+      const { title, description, category_id, list_id, parent_id, planned_date, planned_time, deadline, priority, recurrence } = source
       save(createTask(copyId, nextPosition(tasks), stamp, {
         title, description, category_id, list_id, parent_id: parent_id && ids[parent_id] || parent_id,
-        planned_date, planned_time, deadline, priority, recurrence, reminders,
+        planned_date, planned_time, deadline, priority, recurrence,
       }, copyId))
     }
   }

@@ -6,7 +6,7 @@ import './style.css'
 
 const router = createRouter({
   history: createWebHistory(),
-  routes: [{ path: '/:section?', component: App }],
+  routes: [{ path: '/planning', redirect: '/today' }, { path: '/:section?', component: App }],
 })
 
 createApp(App).use(createPinia()).use(router).mount('#app')

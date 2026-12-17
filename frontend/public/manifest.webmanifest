@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Mark it",
   "short_name": "Mark it",
-  "description": "Личные задачи и вечернее планирование",
+  "description": "Личные задачи и подзадачи",
   "lang": "ru",
   "scope": "/",
   "start_url": "/",
